@@ -232,6 +232,63 @@ class ShopifyConvert
         ]);
     }
 
+    public static function graphqlCarts(array $checkouts, string $shopId): ArrayCollection
+    {
+        $rows = [];
+        foreach ($checkouts as $checkout) {
+            if (!is_array($checkout) || !is_string($checkout['id'] ?? null) || $checkout['id'] === '') {
+                throw new \UnexpectedValueException('Invalid Shopify abandoned checkout.');
+            }
+            $checkout['store_platform_id'] = $shopId;
+            $checkout['account_id'] = $shopId;
+            $totalMoney = $checkout['totalPriceSet']['shopMoney'] ?? [];
+            $subtotalMoney = $checkout['subtotalPriceSet']['shopMoney'] ?? [];
+            $discountMoney = $checkout['totalDiscountSet']['shopMoney'] ?? [];
+            $checkout['currency'] = $totalMoney['currencyCode'] ?? ($subtotalMoney['currencyCode'] ?? null);
+            $checkout['total_amount'] = isset($totalMoney['amount']) && is_numeric($totalMoney['amount']) ? (float)$totalMoney['amount'] : null;
+            $checkout['subtotal_amount'] = isset($subtotalMoney['amount']) && is_numeric($subtotalMoney['amount']) ? (float)$subtotalMoney['amount'] : null;
+            $checkout['discounts_amount'] = isset($discountMoney['amount']) && is_numeric($discountMoney['amount']) ? (float)$discountMoney['amount'] : null;
+            $checkout['status'] = !empty($checkout['completedAt']) ? 'RECOVERED' : 'ABANDONED';
+            $email = trim((string)($checkout['customer']['email'] ?? ''));
+            $checkout['customer_email'] = $email !== '' ? strtolower($email) : null;
+            $checkout['customer_name'] = trim((string)($checkout['customer']['displayName'] ?? '')) ?: null;
+            $lines = [];
+            foreach ($checkout['lineItems']['nodes'] ?? [] as $line) {
+                if (!is_array($line)) {
+                    continue;
+                }
+                $unitMoney = $line['originalUnitPriceSet']['shopMoney'] ?? [];
+                $lines[] = [
+                    'id' => $line['id'] ?? null,
+                    'title' => $line['title'] ?? null,
+                    'variant_title' => $line['variantTitle'] ?? null,
+                    'sku' => $line['sku'] ?? null,
+                    'quantity' => isset($line['quantity']) && is_numeric($line['quantity']) ? (int)$line['quantity'] : 1,
+                    'unit_price' => isset($unitMoney['amount']) && is_numeric($unitMoney['amount']) ? (float)$unitMoney['amount'] : null,
+                    'currency' => $unitMoney['currencyCode'] ?? $checkout['currency'],
+                    'product_platform_id' => $line['product']['id'] ?? null,
+                    'variant_platform_id' => $line['variant']['id'] ?? null,
+                ];
+            }
+            $checkout['lines'] = $lines;
+            $checkout['item_count'] = array_sum(array_map(static fn (array $l): int => (int)($l['quantity'] ?? 0), $lines));
+            $rows[] = $checkout;
+        }
+
+        return UniversalEntityConverter::convert($rows, [
+            'channel' => 'shopify',
+            'platform_id_field' => 'id',
+            'date_field' => 'createdAt',
+            'mapping' => [
+                'storePlatformId' => 'store_platform_id',
+                'account_id' => 'account_id',
+                'currency' => 'currency',
+                'total_amount' => 'total_amount',
+                'status' => 'status',
+            ],
+        ]);
+    }
+
     public static function customers(array $customers): ArrayCollection
     {
         return UniversalEntityConverter::convert($customers, [

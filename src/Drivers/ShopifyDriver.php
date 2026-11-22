@@ -683,7 +683,31 @@
             $this->syncShopAndProducts($config, $shouldContinue);
             $this->syncShopAndDiscounts($config, $shouldContinue);
             $this->syncShopAndOrders($config, $shouldContinue);
+            $this->syncShopAndCarts($config, $shouldContinue);
             return new Response(json_encode(['status' => 'success', 'message' => 'Shopify commerce sync completed'], JSON_THROW_ON_ERROR));
+        }
+
+        /** Synchronize abandoned checkouts as carts. */
+        public function syncShopAndCarts(array $config = [], ?callable $shouldContinue = null): Response
+        {
+            if (!$this->dataProcessor) throw new \RuntimeException('DataProcessor not set for ShopifyDriver');
+            if ($shouldContinue && !$shouldContinue()) throw new \RuntimeException('Shopify sync cancelled.');
+            $api = $this->getApi($config);
+            $shop = $api->graphql('query ShopifyShop { shop { id name createdAt myshopifyDomain primaryDomain { host } currencyCode } }')['data']['shop'] ?? null;
+            if (!is_array($shop) || empty($shop['id'])) throw new \UnexpectedValueException('Shopify shop identity is missing.');
+            $this->verifySelectedShop($shop, $config);
+            ($this->dataProcessor)(ShopifyConvert::shopAccount($shop), 'account');
+            ($this->dataProcessor)(ShopifyConvert::shopStore($shop), 'store');
+            $query = 'query ShopifyAbandonedCheckouts($cursor: String) { abandonedCheckouts(first: 100, after: $cursor) { nodes { id name createdAt updatedAt completedAt abandonedCheckoutUrl customer { id email displayName } totalPriceSet { shopMoney { amount currencyCode } } subtotalPriceSet { shopMoney { amount currencyCode } } totalDiscountSet { shopMoney { amount currencyCode } } lineItems(first: 50) { nodes { id title quantity variantTitle sku originalUnitPriceSet { shopMoney { amount currencyCode } } variant { id } product { id } } } } pageInfo { hasNextPage endCursor } } }';
+            $api->graphqlPaginate($query, 'abandonedCheckouts',
+                function (array $page) use ($shop, $shouldContinue): void {
+                    if ($shouldContinue && !$shouldContinue()) throw new \RuntimeException('Shopify sync cancelled.');
+                    if (!is_array($page['nodes'] ?? null)) throw new \UnexpectedValueException('Invalid Shopify abandoned checkouts page.');
+                    $records = ShopifyConvert::graphqlCarts($page['nodes'], (string)$shop['id']);
+                    if (!$records->isEmpty()) ($this->dataProcessor)($records, 'cart');
+                }, [], $shouldContinue);
+            if ($shouldContinue && !$shouldContinue()) throw new \RuntimeException('Shopify sync cancelled.');
+            return new Response(json_encode(['status' => 'success', 'message' => 'Shopify carts sync completed'], JSON_THROW_ON_ERROR));
         }
 
         public function syncShopAndCollections(array $config = [], ?callable $shouldContinue = null): Response
