@@ -165,40 +165,234 @@
         }
 
         /**
-         * Declares order-header metrics for the versioned tenant aggregation contract.
-         * The tenant resolves the producer and decides when the metrics are queryable.
+         * Declares verified entity-backed metrics for the versioned tenant aggregation contract.
+         * The tenant resolves each producer and decides when the metrics are queryable.
          */
         public static function getEntityMetricDefinitions(): array
         {
-            $query = [
+            $orderQuery = [
                 'temporal_grains' => ['daily', 'monthly', 'lifetime'],
                 'breakdowns' => ['store'],
+                'dimensions' => ['store'],
                 'filters' => ['store' => ['eq', 'in'], 'product' => ['eq', 'in']],
             ];
-            $definition = [
+            $orderHeader = [
                 'version' => 1,
                 'producer' => 'order_headers@1',
-                'query' => $query,
+                'query' => $orderQuery,
+            ];
+            $orderEntity = [
+                'version' => 1,
+                'producer' => 'catalog_entity@1',
+                'entity_type' => 'orders',
+                'query' => $orderQuery,
+            ];
+            $storeLifetime = [
+                'version' => 1,
+                'producer' => 'catalog_entity@1',
+                'query' => [
+                    'temporal_grains' => ['lifetime'],
+                    'breakdowns' => ['store'],
+                    'dimensions' => ['store'],
+                    'filters' => ['store' => ['eq', 'in']],
+                ],
+            ];
+            $eventQuery = [
+                'version' => 1,
+                'producer' => 'catalog_entity@1',
+                'entity_type' => 'events',
+                'query' => [
+                    'temporal_grains' => ['daily', 'monthly', 'lifetime'],
+                    'breakdowns' => ['action'],
+                    'dimensions' => ['action'],
+                    'filters' => [],
+                ],
             ];
 
             return [
-                'orders.source_orders' => $definition + [
+                // ── Orders (8) ──
+                'orders.source_orders' => $orderHeader + [
                     'label' => 'Synced orders',
                     'unit' => 'orders',
                     'reducer' => 'sum',
                     'inputs' => ['value' => 'order_count'],
                 ],
-                'orders.order_revenue' => $definition + [
+                'orders.order_revenue' => $orderHeader + [
                     'label' => 'Synced order total',
                     'unit' => 'currency',
                     'reducer' => 'sum',
                     'inputs' => ['value' => 'order_revenue'],
                 ],
-                'orders.average_order_value' => $definition + [
+                'orders.average_order_value' => $orderHeader + [
                     'label' => 'Average order value from synced orders',
                     'unit' => 'currency_per_order',
                     'reducer' => 'ratio_of_sums',
                     'inputs' => ['numerator' => 'order_revenue', 'denominator' => 'order_count'],
+                ],
+                'orders.canonical_orders' => $orderEntity + [
+                    'label' => 'Distinct canonical orders',
+                    'unit' => 'orders',
+                    'reducer' => 'count_distinct',
+                    'measure' => 'canonical_order_count',
+                ],
+                'orders.identified_buyers' => $orderEntity + [
+                    'label' => 'Unique buying customers',
+                    'unit' => 'buyers',
+                    'reducer' => 'count_distinct',
+                    'measure' => 'unique_customers',
+                ],
+                'orders.subtotal' => $orderEntity + [
+                    'label' => 'Order subtotal',
+                    'unit' => 'currency',
+                    'reducer' => 'sum',
+                    'measure' => 'subtotal',
+                ],
+                'orders.tax' => $orderEntity + [
+                    'label' => 'Order tax',
+                    'unit' => 'currency',
+                    'reducer' => 'sum',
+                    'measure' => 'total_tax',
+                ],
+                'orders.discount_amount' => $orderEntity + [
+                    'label' => 'Order discount amount',
+                    'unit' => 'currency',
+                    'reducer' => 'sum',
+                    'measure' => 'total_discount',
+                ],
+
+                // ── Stores (1) ──
+                'orders.stores' => [
+                    'version' => 1,
+                    'producer' => 'catalog_entity@1',
+                    'entity_type' => 'stores',
+                    'measure' => 'store_count',
+                    'label' => 'Synced stores',
+                    'unit' => 'stores',
+                    'reducer' => 'count_distinct',
+                    'query' => [
+                        'temporal_grains' => ['lifetime'],
+                        'breakdowns' => ['currency'],
+                        'dimensions' => ['currency'],
+                        'filters' => [],
+                    ],
+                ],
+
+                // ── Customers (7) ──
+                'customers.source_profiles' => $storeLifetime + [
+                    'entity_type' => 'customers',
+                    'measure' => 'customer_count',
+                    'label' => 'Customer profiles',
+                    'unit' => 'profiles',
+                    'reducer' => 'count_distinct',
+                ],
+                'customers.canonical_customers' => $storeLifetime + [
+                    'entity_type' => 'customers',
+                    'measure' => 'canonical_customer_count',
+                    'label' => 'Canonical customers',
+                    'unit' => 'people',
+                    'reducer' => 'count_distinct',
+                ],
+                'customers.customer_spend' => $storeLifetime + [
+                    'entity_type' => 'customers',
+                    'measure' => 'customer_ltv',
+                    'label' => 'Customer spend (LTV)',
+                    'unit' => 'currency',
+                    'reducer' => 'sum',
+                ],
+                'customers.revenue_per_customer' => $storeLifetime + [
+                    'entity_type' => 'customers',
+                    'measure' => 'avg_revenue_per_customer',
+                    'label' => 'Revenue per customer',
+                    'unit' => 'currency_per_customer',
+                    'reducer' => 'ratio_of_sums',
+                ],
+                'customers.repeat_buyers' => $storeLifetime + [
+                    'entity_type' => 'customers',
+                    'measure' => 'repeat_customer_count',
+                    'label' => 'Repeat buyers',
+                    'unit' => 'people',
+                    'reducer' => 'count_distinct',
+                ],
+                'customers.frequent_buyers' => $storeLifetime + [
+                    'entity_type' => 'customers',
+                    'measure' => 'high_frequency_customer_count',
+                    'label' => 'Frequent buyers',
+                    'unit' => 'people',
+                    'reducer' => 'count_distinct',
+                ],
+                'customers.repeat_buyer_share' => $storeLifetime + [
+                    'entity_type' => 'customers',
+                    'measure' => 'repeat_buyer_rate',
+                    'label' => 'Repeat buyer rate',
+                    'unit' => 'ratio',
+                    'reducer' => 'ratio_of_sums',
+                ],
+
+                // ── Products (5) ──
+                'products.source_products' => $storeLifetime + [
+                    'entity_type' => 'products',
+                    'measure' => 'product_count',
+                    'label' => 'Synced products',
+                    'unit' => 'products',
+                    'reducer' => 'count_distinct',
+                ],
+                'products.canonical_products' => $storeLifetime + [
+                    'entity_type' => 'products',
+                    'measure' => 'canonical_product_count',
+                    'label' => 'Canonical products',
+                    'unit' => 'products',
+                    'reducer' => 'count_distinct',
+                ],
+                'products.mean_list_price' => $storeLifetime + [
+                    'entity_type' => 'products',
+                    'measure' => 'average_price',
+                    'label' => 'Average product price',
+                    'unit' => 'currency',
+                    'reducer' => 'avg',
+                ],
+                'products.min_list_price' => $storeLifetime + [
+                    'entity_type' => 'products',
+                    'measure' => 'min_price',
+                    'label' => 'Minimum product price',
+                    'unit' => 'currency',
+                    'reducer' => 'min',
+                ],
+                'products.max_list_price' => $storeLifetime + [
+                    'entity_type' => 'products',
+                    'measure' => 'max_price',
+                    'label' => 'Maximum product price',
+                    'unit' => 'currency',
+                    'reducer' => 'max',
+                ],
+
+                // ── Promotions & Discount Codes (2) ──
+                'promotions.codes' => $storeLifetime + [
+                    'entity_type' => 'discounts',
+                    'measure' => 'discount_count',
+                    'label' => 'Discount codes',
+                    'unit' => 'codes',
+                    'reducer' => 'count_distinct',
+                ],
+                'promotions.provider_usage_balance' => $storeLifetime + [
+                    'entity_type' => 'discounts',
+                    'measure' => 'total_usage',
+                    'label' => 'Discount code usage balance',
+                    'unit' => 'uses',
+                    'reducer' => 'sum',
+                ],
+
+                // ── Events (2) ──
+                'events.occurrences' => $eventQuery + [
+                    'measure' => 'event_occurrence_count',
+                    'label' => 'Event occurrences',
+                    'unit' => 'events',
+                    'reducer' => 'sum',
+                ],
+                'events.observed_types' => $eventQuery + [
+                    'measure' => 'distinct_event_names',
+                    'label' => 'Distinct event types',
+                    'unit' => 'types',
+                    'reducer' => 'count_distinct',
                 ],
             ];
         }
