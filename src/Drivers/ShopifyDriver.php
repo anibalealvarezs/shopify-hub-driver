@@ -158,8 +158,48 @@
                             'total_sales'     => 'sum',
                             '*'               => 'sum',
                         ],
+                        'metric_definitions' => self::getEntityMetricDefinitions(),
                     ]
                 ),
+            ];
+        }
+
+        /**
+         * Declares order-header metrics for the versioned tenant aggregation contract.
+         * The tenant resolves the producer and decides when the metrics are queryable.
+         */
+        public static function getEntityMetricDefinitions(): array
+        {
+            $query = [
+                'temporal_grains' => ['daily', 'monthly', 'lifetime'],
+                'breakdowns' => ['store'],
+                'filters' => ['store' => ['eq', 'in'], 'product' => ['eq', 'in']],
+            ];
+            $definition = [
+                'version' => 1,
+                'producer' => 'order_headers@1',
+                'query' => $query,
+            ];
+
+            return [
+                'orders.source_orders' => $definition + [
+                    'label' => 'Synced orders',
+                    'unit' => 'orders',
+                    'reducer' => 'sum',
+                    'inputs' => ['value' => 'order_count'],
+                ],
+                'orders.order_revenue' => $definition + [
+                    'label' => 'Synced order total',
+                    'unit' => 'currency',
+                    'reducer' => 'sum',
+                    'inputs' => ['value' => 'order_revenue'],
+                ],
+                'orders.average_order_value' => $definition + [
+                    'label' => 'Average order value from synced orders',
+                    'unit' => 'currency_per_order',
+                    'reducer' => 'ratio_of_sums',
+                    'inputs' => ['numerator' => 'order_revenue', 'denominator' => 'order_count'],
+                ],
             ];
         }
 
