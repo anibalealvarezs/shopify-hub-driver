@@ -69,7 +69,7 @@ final class ShopifyGraphqlConvertTest extends TestCase
     public function testOrderPreservesIdentifiersAttributionAndCurrency(): void
     {
         $order = ShopifyConvert::graphqlOrders([[
-            'id' => 'gid://shopify/Order/1', 'legacyResourceId' => '1', 'createdAt' => '2024-01-01T00:00:00Z',
+            'id' => 'gid://shopify/Order/1', 'legacyResourceId' => '1', 'createdAt' => '2024-01-01T00:00:00Z', 'cancelledAt' => null,
             'discountCodes' => ['SAVE10', 'VIP'],
             'customer' => ['id' => 'gid://shopify/Customer/2', 'email' => ' Buyer@Example.test '],
             'customerJourneySummary' => ['firstVisit' => ['landingPage' => 'https://example.test/', 'utmParameters' => ['source' => 'source']]],
@@ -78,6 +78,8 @@ final class ShopifyGraphqlConvertTest extends TestCase
         ]], 'gid://shopify/Shop/6')->first();
         self::assertSame('gid://shopify/Order/1', $order->platformId);
         self::assertSame('1', $order->data['legacyResourceId']);
+        self::assertArrayHasKey('cancelledAt', $order->data);
+        self::assertNull($order->data['cancelledAt']);
         self::assertSame([['code' => 'SAVE10'], ['code' => 'VIP']], $order->data['promos']);
         self::assertSame('gid://shopify/Customer/2', $order->customer->id);
         self::assertSame('buyer@example.test', $order->customer->email);
@@ -93,6 +95,12 @@ final class ShopifyGraphqlConvertTest extends TestCase
     {
         $this->expectException(\UnexpectedValueException::class);
         ShopifyConvert::graphqlOrders([['id' => 'order', 'lineItems' => ['nodes' => [], 'pageInfo' => ['hasNextPage' => true]]]], 'shop');
+    }
+
+    public function testAbsentCancellationFieldRemainsUnknown(): void
+    {
+        $order = ShopifyConvert::graphqlOrders([['id' => 'order', 'lineItems' => ['nodes' => [], 'pageInfo' => ['hasNextPage' => false]]]], 'shop')->first();
+        self::assertArrayNotHasKey('cancelledAt', $order->data);
     }
 
     public function testOrderRejectsInvalidDiscountCodes(): void

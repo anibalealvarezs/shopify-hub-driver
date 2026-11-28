@@ -133,7 +133,11 @@ final class ShopifyGraphqlSyncTest extends TestCase
         $api = $this->createMock(ShopifyApi::class);
         $api->method('graphql')->willReturn(['data' => ['shop' => ['id' => 'shop']]]);
         $api->method('graphqlPaginate')->willReturnCallback(static function ($query, $connection, $callback, $variables): void {
-            if ($connection === 'orders') { $callback(['nodes' => [['id' => 'order', 'createdAt' => '2026-01-01T00:00:00Z', 'customer' => ['id' => 'customer']]]]); return; }
+            if ($connection === 'orders') {
+                self::assertStringContainsString('cancelledAt', $query);
+                $callback(['nodes' => [['id' => 'order', 'createdAt' => '2026-01-01T00:00:00Z', 'cancelledAt' => '2026-01-02T00:00:00Z', 'customer' => ['id' => 'customer']]]]);
+                return;
+            }
             if ($connection === 'order.discountApplications') {
                 $callback(['nodes' => [['__typename' => 'AutomaticDiscountApplication', 'index' => 0, 'title' => 'Sale']]]);
                 $callback(['nodes' => [['__typename' => 'DiscountCodeApplication', 'index' => 1, 'code' => 'VIP']]]);
@@ -154,6 +158,7 @@ final class ShopifyGraphqlSyncTest extends TestCase
         self::assertSame(['Sale', null], array_map(static fn ($application) => $application['title'] ?? null, $received[2][1]->data['discountApplications']['nodes']));
         self::assertSame([0, 1], array_column($received[2][1]->data['discountApplications']['nodes'], 'index'));
         self::assertSame('shop', $received[2][1]->storePlatformId);
+        self::assertSame('2026-01-02T00:00:00Z', $received[2][1]->data['cancelledAt']);
     }
 
     public function testOrderSyncDoesNotDispatchPartialLines(): void
@@ -170,6 +175,33 @@ final class ShopifyGraphqlSyncTest extends TestCase
         $driver->setDataProcessor(static function ($items, $type) use (&$types): void { $types[] = $type; });
         try { $driver->syncShopAndOrders(); self::fail('Expected pagination failure'); }
         catch (\UnexpectedValueException $e) { self::assertSame(['account', 'store'], $types); }
+    }
+
+    public function testOrderSyncRequestsCancellationWhenCustomerEmailIsRestricted(): void
+    {
+        $api = $this->createMock(ShopifyApi::class);
+        $api->method('graphql')->willReturn(['data' => ['shop' => ['id' => 'shop']]]);
+        $attempts = 0;
+        $api->method('graphqlPaginate')->willReturnCallback(static function ($query, $connection, $callback) use (&$attempts): void {
+            if ($connection === 'orders') {
+                $attempts++;
+                self::assertStringContainsString('cancelledAt', $query);
+                if ($attempts === 1) throw new \RuntimeException('ACCESS_DENIED');
+                self::assertStringNotContainsString('customer { id legacyResourceId email }', $query);
+                $callback(['nodes' => [['id' => 'order', 'createdAt' => '2026-01-01T00:00:00Z', 'cancelledAt' => null, 'customer' => ['id' => 'customer']]]]);
+                return;
+            }
+            $callback(['nodes' => []]);
+        });
+        $driver = $this->getMockBuilder(ShopifyDriver::class)->onlyMethods(['getApi'])->getMock();
+        $driver->method('getApi')->willReturn($api);
+        $received = [];
+        $driver->setDataProcessor(static function ($items, $type) use (&$received): void { if ($type === 'order') $received[] = $items->first(); });
+        $driver->syncShopAndOrders();
+        self::assertSame(2, $attempts);
+        self::assertCount(1, $received);
+        self::assertArrayHasKey('cancelledAt', $received[0]->data);
+        self::assertNull($received[0]->data['cancelledAt']);
     }
     public function testOrderSyncDoesNotDispatchPartialDiscountApplications(): void
     {
@@ -230,7 +262,7 @@ final class ShopifyGraphqlSyncTest extends TestCase
     }
     public function testCommerceSyncOrdersDependenciesAndStopsOnFailure(): void
     {
-        $methods = ['syncShopAndCustomers', 'syncShopAndCollections', 'syncShopAndProducts', 'syncShopAndDiscounts', 'syncShopAndOrders'];
+        $methods = ['syncShopAndCustomers', 'syncShopAndCollections', 'syncShopAndProducts', 'syncShopAndDiscounts', 'syncShopAndOrders', 'syncShopAndCarts'];
         $driver = $this->getMockBuilder(ShopifyDriver::class)->onlyMethods($methods)->getMock();
         $calls = [];
         foreach ($methods as $method) {
@@ -248,7 +280,7 @@ final class ShopifyGraphqlSyncTest extends TestCase
     }
     public function testCommerceSyncCompletesInDependencyOrder(): void
     {
-        $methods = ['syncShopAndCustomers', 'syncShopAndCollections', 'syncShopAndProducts', 'syncShopAndDiscounts', 'syncShopAndOrders'];
+        $methods = ['syncShopAndCustomers', 'syncShopAndCollections', 'syncShopAndProducts', 'syncShopAndDiscounts', 'syncShopAndOrders', 'syncShopAndCarts'];
         $driver = $this->getMockBuilder(ShopifyDriver::class)->onlyMethods($methods)->getMock();
         $calls = [];
         foreach ($methods as $method) {

@@ -20,3 +20,6 @@
 - Source-only customers without email require the updated orchestrator; deployed schema and read-path compatibility remain to be verified.
 - Explicit GraphQL product sync paginates products and each product's variants; it is not yet the scheduled full sync or bulk historical path.
 - The worker can explicitly dispatch `shop_customers`, `shop_products`, and `shop_orders`; complete `entities` jobs fail until all required entity paths exist. Automatic scheduling remains disabled.
+
+- Order cancellation evidence: GraphQL order synchronization requests `cancelledAt`; the original source value, including explicit null, is retained in the order payload. Records cached before this change may omit the field and must remain unknown until refreshed. This field does not establish payment settlement or historical completeness.
+- Order history is limited by the store app's granted Shopify order access. Shopify documents a default 60-day order window unless expanded access is approved: https://shopify.dev/docs/api/admin-graphql/2026-10/objects/Order. A successful pagination pass proves only that the accessible result was traversed, not that the business's complete history was available.
