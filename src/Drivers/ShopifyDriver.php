@@ -1076,39 +1076,52 @@
                 return $credentials;
             }
 
-            try {
-                $client = new \GuzzleHttp\Client(['timeout' => 15]);
-                $response = $client->post($url, [
-                    'headers' => [
-                        'Authorization' => 'Bearer ' . $bearer,
-                        'Accept'        => 'application/json',
-                    ],
-                    'json' => [
-                        'channel'    => 'shopify',
-                        'account_id' => (string)($credentials['account_id'] ?? $accountId),
-                        'shop_id'    => $credentials['shop_id'] ?? null,
-                    ],
-                ]);
-                $data = json_decode((string)$response->getBody(), true);
-                if (is_array($data) && !empty($data['access_token'])) {
-                    $credentials['access_token'] = (string)$data['access_token'];
-                    if (!empty($data['refresh_token'])) {
-                        $credentials['refresh_token'] = (string)$data['refresh_token'];
-                    }
-                    if (!empty($data['expires_at'])) {
-                        $credentials['expires_at'] = (string)$data['expires_at'];
-                    }
-                    if ($this->authProvider instanceof \Anibalealvarezs\ApiDriverCore\Interfaces\MultiAccountAuthProviderInterface) {
-                        try {
-                            $storeKey = (string)($credentials['account_id'] ?? $accountId);
-                            $this->authProvider->storeAccountCredentials($storeKey, $credentials);
-                        } catch (\Throwable) {
-                            // Non-fatal if token file is read-only or encryption key is absent in worker
+            $client = new \GuzzleHttp\Client(['timeout' => 15]);
+            $requestOptions = [
+                'headers' => [
+                    'Authorization' => 'Bearer ' . $bearer,
+                    'Accept'        => 'application/json',
+                ],
+                'json' => [
+                    'channel'    => 'shopify',
+                    'account_id' => (string)($credentials['account_id'] ?? $accountId),
+                    'shop_id'    => $credentials['shop_id'] ?? null,
+                ],
+            ];
+
+            for ($attempt = 1; $attempt <= 2; $attempt++) {
+                try {
+                    $response = $client->post($url, $requestOptions);
+                    $data = json_decode((string)$response->getBody(), true);
+                    if (is_array($data) && !empty($data['access_token'])) {
+                        $credentials['access_token'] = (string)$data['access_token'];
+                        if (!empty($data['refresh_token'])) {
+                            $credentials['refresh_token'] = (string)$data['refresh_token'];
+                        }
+                        if (!empty($data['expires_at'])) {
+                            $credentials['expires_at'] = (string)$data['expires_at'];
+                        }
+                        if ($this->authProvider instanceof \Anibalealvarezs\ApiDriverCore\Interfaces\MultiAccountAuthProviderInterface) {
+                            try {
+                                $storeKey = (string)($credentials['account_id'] ?? $accountId);
+                                $this->authProvider->storeAccountCredentials($storeKey, $credentials);
+                            } catch (\Throwable) {
+                                // Non-fatal if token file is read-only or encryption key is absent in worker
+                            }
                         }
                     }
+                    break;
+                } catch (\GuzzleHttp\Exception\ClientException $e) {
+                    if ($attempt === 1 && $e->getResponse()?->getStatusCode() === 409) {
+                        usleep(250000);
+                        continue;
+                    }
+                    $this->logger?->warning('ShopifyDriver: Token Authority refresh failed: ' . $e->getMessage());
+                    break;
+                } catch (\Throwable $e) {
+                    $this->logger?->warning('ShopifyDriver: Token Authority refresh failed: ' . $e->getMessage());
+                    break;
                 }
-            } catch (\Throwable $e) {
-                $this->logger?->warning('ShopifyDriver: Token Authority refresh failed: ' . $e->getMessage());
             }
 
             return $credentials;
