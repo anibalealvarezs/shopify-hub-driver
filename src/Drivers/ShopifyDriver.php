@@ -4,6 +4,9 @@
 
     use Anibalealvarezs\ApiDriverCore\Classes\MetricProfileTemplates;
     use Anibalealvarezs\ApiDriverCore\Classes\AggregationProfileTemplates;
+    use Anibalealvarezs\ApiDriverCore\Enums\FunnelRole;
+    use Anibalealvarezs\ApiDriverCore\Enums\FunnelStage;
+    use Anibalealvarezs\ApiDriverCore\Interfaces\FunnelCapabilityProviderInterface;
     use Anibalealvarezs\ApiDriverCore\Interfaces\MetricProfileProviderInterface;
     use Anibalealvarezs\ApiDriverCore\Interfaces\AggregationProfileProviderInterface;
     use Anibalealvarezs\ApiDriverCore\Interfaces\CanonicalMetricDictionaryProviderInterface;
@@ -22,7 +25,7 @@
     use Anibalealvarezs\ApiDriverCore\Interfaces\SeederInterface;
     use Anibalealvarezs\ApiDriverCore\Traits\SyncDriverTrait;
 
-    class ShopifyDriver implements SyncDriverInterface, MetricProfileProviderInterface, AggregationProfileProviderInterface, CanonicalMetricDictionaryProviderInterface, \Anibalealvarezs\ApiDriverCore\Interfaces\PreAggregationProviderInterface, ChanneledAccountableInterface
+    class ShopifyDriver implements SyncDriverInterface, MetricProfileProviderInterface, AggregationProfileProviderInterface, CanonicalMetricDictionaryProviderInterface, \Anibalealvarezs\ApiDriverCore\Interfaces\PreAggregationProviderInterface, ChanneledAccountableInterface, FunnelCapabilityProviderInterface
     {
         use SyncDriverTrait;
 
@@ -66,6 +69,44 @@
         public static function getPublicResources(): array
         {
             return [];
+        }
+
+        public static function getFunnelRoles(): array
+        {
+            return [FunnelRole::COMMERCE_STORE];
+        }
+
+        public static function getFunnelStageSignals(): array
+        {
+            return [
+                FunnelStage::BOFU->value => [
+                    'metrics' => ['orders'],
+                    'value_metrics' => ['total_sales', 'net_sales', 'gross_sales'],
+                    'primary_metric' => 'orders',
+                    'primary_value_metric' => 'total_sales',
+                    'attribution_type' => 'source_of_truth',
+                ],
+                FunnelStage::RETENTION->value => [
+                    'metrics' => ['orders'],
+                    'value_metrics' => ['total_sales', 'net_sales'],
+                    'entity_source' => 'channeled_orders',
+                    'cohort_dimension' => 'repeat_customer',
+                ],
+            ];
+        }
+
+        public static function supportsObjectiveSplitting(): bool
+        {
+            return false;
+        }
+
+        public static function getIdentityBridgeCapabilities(): array
+        {
+            return [
+                'participates_in_journeys' => true,
+                'identity_keys' => ['email_hash', 'customer_id', 'utm_source', 'utm_medium', 'utm_campaign', 'landing_site'],
+                'role' => 'conversion',
+            ];
         }
 
         /**
